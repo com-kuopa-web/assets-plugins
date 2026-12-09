@@ -74,9 +74,9 @@ qsv_preflight() {
     echo "  要么不设 ENABLE_QSV，要么先把 build-lgpl-ffmpeg.sh 里 4c 那段补上。" >&2
     return 1
   fi
-  if have_pc vpl || have_pc libvpl; then
+  if have_pc "vpl >= 2.6" || have_pc "libvpl >= 2.6"; then
     QSV_ON=1
-    echo "  ℹ️ ENABLE_QSV=1：oneVPL 可见（pkg-config: vpl/libvpl）→ 会加 --enable-libvpl"
+    echo "  ℹ️ ENABLE_QSV=1：oneVPL 可见（pkg-config: vpl/libvpl >= 2.6）→ 会加 --enable-libvpl"
     echo "     编完会核对产物里**真的有** h264_qsv，并把依赖的 DLL 与许可证原文一并收好"
     return 0
   fi
@@ -241,8 +241,16 @@ if [ "$PLATFORM" = "macos" ]; then
   add_hw --enable-audiotoolbox
 fi
 if [ "$PLATFORM" = "windows" ]; then
-  # 便携性：静态链接 exe，避免用户机器缺 DLL（对"仅头文件"的 nvenc/amf 无副作用）
-  EXTRA+=(--pkg-config-flags=--static --extra-ldexeflags=-static)
+  if [ "$QSV_ON" = "1" ]; then
+    # MSYS2 的 mingw-w64-x86_64-onevpl（libvpl）只提供动态库 libvpl-2.dll + 导入库 libvpl.dll.a，
+    # 没有静态 libvpl.a。若传 -static，ld 会拒绝链接 .dll.a 导致 configure 报
+    # "ERROR: libvpl >= 2.6 not found"。这里改用 -static-libgcc -static-libstdc++，
+    # 既避免额外 MinGW 运行时 DLL 依赖，又允许链接 libvpl.dll.a（4c 会自动收集 libvpl*.dll）。
+    EXTRA+=("--extra-ldexeflags=-static-libgcc -static-libstdc++")
+  else
+    # 便携性：静态链接 exe，避免用户机器缺 DLL（对"仅头文件"的 nvenc/amf 无副作用）
+    EXTRA+=(--pkg-config-flags=--static --extra-ldexeflags=-static)
+  fi
 fi
 if [ "$PLATFORM" = "windows" ] || [ "$PLATFORM" = "linux" ]; then
   if have_pc ffnvcodec || have_hdr ffnvcodec; then add_hw --enable-nvenc; fi
@@ -282,12 +290,16 @@ fi
 # 说明：数组用 ${arr[@]+"${arr[@]}"} 展开 —— macOS 自带 bash 3.2 下，
 # `set -u` + 空数组的 "${arr[@]}" 会报 unbound variable（bash 4.4 才修）。
 # shellcheck disable=SC2086
-./configure \
+if ! ./configure \
   --prefix="$WORKDIR/out" \
   --disable-gpl --disable-nonfree \
   --disable-doc --disable-debug --disable-ffplay --disable-sdl2 \
   --enable-static --disable-shared \
-  ${EXTRA_CONFIGURE:-} ${EXTRA[@]+"${EXTRA[@]}"} ${HW[@]+"${HW[@]}"} ${FULL_LIBS[@]+"${FULL_LIBS[@]}"}
+  ${EXTRA_CONFIGURE:-} ${EXTRA[@]+"${EXTRA[@]}"} ${HW[@]+"${HW[@]}"} ${FULL_LIBS[@]+"${FULL_LIBS[@]}"}; then
+  echo "✗ configure 失败，以下为 ffbuild/config.log 末尾 80 行：" >&2
+  tail -n 80 ffbuild/config.log >&2 || true
+  exit 1
+fi
 
 # ---------- 4) 编译 ----------
 JOBS="$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) )"
