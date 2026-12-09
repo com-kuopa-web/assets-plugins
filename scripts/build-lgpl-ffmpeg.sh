@@ -362,9 +362,38 @@ copy_runtime() {
     echo "  确认 oneVPL 装完整：pacman -Ql mingw-w64-x86_64-onevpl | grep -i '\.dll$'" >&2
     return 1
   fi
-  cp -f "$src" "$WORKDIR/out/bin/$(basename "$src")"
-  basename "$src" >> "$RUNTIME_LIST"
-  echo "  + 随包运行库：$(basename "$src")  ← ${src}"
+  local base
+  base="$(basename "$src")"
+  if [ -f "$RUNTIME_LIST" ] && grep -Fxq "$base" "$RUNTIME_LIST"; then
+    return 0
+  fi
+  cp -f "$src" "$WORKDIR/out/bin/$base"
+  echo "$base" >> "$RUNTIME_LIST"
+  echo "  + 随包运行库：$base  ← ${src}"
+}
+
+# 递归收集可执行文件及其已收集 DLL 在 MSYS2 (/mingw64/bin) 里的所有传递依赖
+collect_mingw_deps() {
+  local queue=("$1")
+  local scanned=""
+  local idx=0
+  while [ "$idx" -lt "${#queue[@]}" ]; do
+    local target="${queue[$idx]}"
+    idx=$((idx + 1))
+    case "$scanned" in *"|$target|"*) continue ;; esac
+    scanned="${scanned}|$target|"
+    local deps
+    deps="$(objdump -p "$target" 2>/dev/null | sed -n 's/^[[:space:]]*DLL Name:[[:space:]]*//p' || true)"
+    local dll
+    for dll in $deps; do
+      local hit
+      hit="$(find "$VPL_PREFIX/bin" /mingw64/bin -maxdepth 1 -iname "$dll" 2>/dev/null | head -1 || true)"
+      if [ -n "$hit" ]; then
+        copy_runtime "$dll"
+        queue+=("$WORKDIR/out/bin/$(basename "$hit")")
+      fi
+    done
+  done
 }
 
 if [ "$QSV_ON" = "1" ]; then
@@ -377,11 +406,13 @@ if [ "$QSV_ON" = "1" ]; then
   fi
   VPL_DLL="$(printf '%s\n' "$IMPORTS" | grep -E '^libvpl' | head -1 || true)"
 
-  if [ -n "$VPL_DLL" ]; then
-    echo "  objdump 导入表里看到 ${VPL_DLL} → 动态链接，必须随包发"
-    copy_runtime "$VPL_DLL"
-  elif [ -n "$IMPORTS" ]; then
-    echo "  objdump 导入表里**没有** libvpl → 静态链接进 exe 了，不需要随包 DLL"
+  if [ -n "$IMPORTS" ]; then
+    if [ -n "$VPL_DLL" ]; then
+      echo "  objdump 导入表里看到 ${VPL_DLL} → 动态链接，递归收集所有非系统 DLL"
+    else
+      echo "  objdump 导入表里没有 libvpl → 仍检查并收集所有非系统 DLL"
+    fi
+    collect_mingw_deps "$EXE"
   else
     echo "  ⚠️ 读不到导入表（objdump 不可用）：不猜「不需要」，按**需要**处理"
     FOUND="$(find "$VPL_PREFIX/bin" /mingw64/bin -maxdepth 1 -iname 'libvpl*.dll' 2>/dev/null | head -1 || true)"
@@ -393,6 +424,13 @@ if [ "$QSV_ON" = "1" ]; then
     fi
     copy_runtime "$(basename "$FOUND")"
   fi
+
+  # 脱离 MSYS2 PATH 验证：确保仅靠 .build/out/bin 里的 DLL 就能独立启动（与 pwsh / 用户机一致）
+  if ! PATH="/c/Windows/System32:/c/Windows" "$EXE" -hide_banner -version >/dev/null 2>&1; then
+    echo "✗ 脱离 MSYS2 PATH 后 $EXE 启动失败，可能仍缺运行库 DLL" >&2
+    exit 1
+  fi
+  echo "  ✓ 已验证脱离 MSYS2 PATH 可独立启动"
 
   # oneVPL 的许可证原文：MIT 类许可要求随分发附上版权与许可声明。
   # MSYS2 把它放在 share/licenses 下，**目录名带包名前缀**，所以用找的而不是写死路径。
