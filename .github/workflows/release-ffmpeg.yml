@@ -5,7 +5,7 @@
 #
 # 关键约定：
 # · 源码一律来自 **ffmpeg.org 官方发布包**（官方只提供源码；其预编译链接都是第三方，多为 GPL 构建）；
-# · 三个平台都 **自建**：macOS / Linux 在本机 shell，Windows 在 MSYS2（MINGW64）；
+# · 三个平台都 **自建**：macOS / Linux 在本机 shell，Windows 在 MSYS2（UCRT64）；
 # · 构建脚本默认是"最小构建"（不链接任何外部库，只用自带编解码器 + 硬件编码），依赖少、编译快；
 # · 打包一律 `--require-lgpl`：GPL / nonfree 构建会让 CI 直接失败，防止把不合规二进制发出去。
 #
@@ -97,7 +97,7 @@ jobs:
     timeout-minutes: 90
     defaults:
       run:
-        # Windows 上让 run 步骤默认走 MSYS2 的 MINGW64 shell（为了让构建脚本与 macOS/Linux 完全一致）
+        # Windows 上让 run 步骤默认走 MSYS2 的 UCRT64 shell（为了让构建脚本与 macOS/Linux 完全一致）
         # ⚠️ 代价：MSYS2 shell **看不到 Windows PATH**（node/npm/pwsh 等不可用）
         #    → 需要 node 的步骤必须显式写 `shell: bash` 或 `shell: pwsh`
         shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
@@ -115,30 +115,30 @@ jobs:
         with: { node-version: '24' }
 
       # ---------- 工具链 ----------
-      - name: 工具链（Windows / MSYS2 MINGW64）
+      - name: 工具链（Windows / MSYS2 UCRT64）
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
             make
             nasm
-            pkgconf
             diffutils
             curl
             tar
             xz
-            mingw-w64-x86_64-meson
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-toolchain
       # ---------- 硬件编码头文件 ----------
       # NVENC / AMF 是**只要头文件 + 运行期 dlopen**，装不上也不该让整个构建失败
       # （产物仍可转码：VideoToolbox / QSV / 或用户换一份带 libx264 的），所以 continue-on-error。
       - name: 硬件编码头文件（Windows 可选：NVENC / AMF 的头文件）
         if: matrix.os == 'windows-latest'
         continue-on-error: true
-        run: pacman -S --needed --noconfirm mingw-w64-x86_64-ffnvcodec-headers mingw-w64-x86_64-amf-headers
+        run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-ffnvcodec-headers mingw-w64-ucrt-x86_64-amf-headers
 
       # ⚠️ oneVPL **不能** continue-on-error：它是这一格里 QSV 的前提。
       #    以前它跟上面挤在同一行、又带 continue-on-error，于是"装失败"只会留下一句
@@ -147,7 +147,7 @@ jobs:
       - name: oneVPL（Windows QSV 必需）
         if: matrix.qsv
         run: |
-          pacman -S --needed --noconfirm mingw-w64-x86_64-onevpl
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-onevpl
           echo "--- 装完先确认 pkg-config 看得到（否则后面必然失败，不如在这一步说清）---"
           pkg-config --modversion vpl
 

@@ -29,7 +29,7 @@
 # 依赖：
 #   macOS  : xcode 命令行工具 + brew install nasm pkg-config meson ninja
 #   Ubuntu : sudo apt-get install -y nasm pkg-config meson ninja-build
-#   Windows: MSYS2 MINGW64 —— pacman -S --needed make nasm pkgconf diffutils mingw-w64-x86_64-meson mingw-w64-x86_64-ninja
+#   Windows: MSYS2 UCRT64 —— pacman -S --needed make nasm diffutils mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja
 #   （FULL=1 再加 lame/opus/libass/freetype 的开发包；ENABLE_QSV=1 再加 onevpl；ENABLE_DAV1D=0 可跳过 meson/ninja）
 #
 # 产物：
@@ -65,8 +65,14 @@ esac
 # `PREFLIGHT_ONLY=1` 能在**任何平台**上跑 —— Windows 那几条硬闸门（缺 oneVPL、平台不支持 QSV）
 # 因此有了**可执行的测试**（见 `AssetsHelper/scripts/test-ffmpeg-package.mjs`），
 # 而不是只能靠"在 CI 上跑一次看看"。
+# MSYS2 环境前缀：UCRT64 下由 MSYS2 注入 /ucrt64，MINGW64 下注入 /mingw64
+MSYS_PREFIX="${MINGW_PREFIX:-}"
+if [ -z "$MSYS_PREFIX" ]; then
+  [ -d /ucrt64 ] && MSYS_PREFIX=/ucrt64 || MSYS_PREFIX=/mingw64
+fi
+
 have_pc() { pkg-config --exists "$1" 2>/dev/null; }
-have_hdr() { [ -d "/mingw64/include/$1" ] || [ -d "/usr/include/$1" ] || [ -d "/usr/local/include/$1" ]; }
+have_hdr() { [ -d "${MSYS_PREFIX}/include/$1" ] || [ -d "/usr/include/$1" ] || [ -d "/usr/local/include/$1" ]; }
 
 QSV_ON=0
 qsv_preflight() {
@@ -87,7 +93,7 @@ qsv_preflight() {
   echo "✗ ENABLE_QSV=1，但找不到 oneVPL（pkg-config: vpl / libvpl）—— 这里**不再降级跳过**。" >&2
   echo "  以前这里是「打印一句警告然后照样编」，于是 CI 里装包失败时会静默产出一份" >&2
   echo "  「其实没有 QSV 的 QSV 版」（文件名一模一样，用户端只是悄悄变慢，没有任何报错）。" >&2
-  echo "  装好再编（MSYS2）：pacman -S --needed --noconfirm mingw-w64-x86_64-onevpl" >&2
+  echo "  装好再编（MSYS2 UCRT64）：pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-onevpl" >&2
   echo "  装完确认可见：pkg-config --modversion vpl" >&2
   return 1
 }
@@ -103,7 +109,7 @@ dav1d_preflight() {
     echo "✗ ENABLE_DAV1D=1，但缺少静态编译 libdav1d 所需的构建工具：${missing[*]}" >&2
     echo "  macOS  ：brew install meson ninja pkg-config" >&2
     echo "  Ubuntu ：sudo apt-get install -y meson ninja-build pkg-config" >&2
-    echo "  MSYS2  ：pacman -S --needed --noconfirm mingw-w64-x86_64-meson mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf" >&2
+    echo "  MSYS2  ：pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf" >&2
     echo "  （如临时跳过 AV1 软解，可传 ENABLE_DAV1D=0）" >&2
     return 1
   fi
@@ -506,12 +512,12 @@ rm -f "$RUNTIME_LIST"
 copy_runtime() {
   local want="$1"
   local src
-  src="$(find "$VPL_PREFIX/bin" /mingw64/bin -maxdepth 1 -iname "$want" 2>/dev/null | head -1)"
+  src="$(find "$VPL_PREFIX/bin" "$MSYS_PREFIX/bin" -maxdepth 1 -iname "$want" 2>/dev/null | head -1)"
   if [ -z "$src" ]; then
     echo "✗ 产物动态依赖 ${want}，但在一个能想到的地方都找不到它：" >&2
-    echo "    $VPL_PREFIX/bin 、/mingw64/bin" >&2
+    echo "    ${VPL_PREFIX}/bin 、${MSYS_PREFIX}/bin" >&2
     echo "  发一份缺运行库的包 = 用户端 ffmpeg 启动失败，所以这里失败。" >&2
-    echo "  确认 oneVPL 装完整：pacman -Ql mingw-w64-x86_64-onevpl | grep -i '\.dll$'" >&2
+    echo "  确认 oneVPL 装完整：pacman -Ql mingw-w64-ucrt-x86_64-onevpl | grep -i '\.dll$'" >&2
     return 1
   fi
   local base
@@ -524,7 +530,7 @@ copy_runtime() {
   echo "  + 随包运行库：$base  ← ${src}"
 }
 
-# 递归收集可执行文件及其已收集 DLL 在 MSYS2 (/mingw64/bin) 里的所有传递依赖
+# 递归收集可执行文件及其已收集 DLL 在 MSYS2 (${MSYS_PREFIX}/bin) 里的所有传递依赖
 collect_mingw_deps() {
   local queue=("$1")
   local scanned=""
@@ -539,7 +545,7 @@ collect_mingw_deps() {
     local dll
     for dll in $deps; do
       local hit
-      hit="$(find "$VPL_PREFIX/bin" /mingw64/bin -maxdepth 1 -iname "$dll" 2>/dev/null | head -1 || true)"
+      hit="$(find "$VPL_PREFIX/bin" "$MSYS_PREFIX/bin" -maxdepth 1 -iname "$dll" 2>/dev/null | head -1 || true)"
       if [ -n "$hit" ]; then
         copy_runtime "$dll"
         queue+=("$WORKDIR/out/bin/$(basename "$hit")")
@@ -550,7 +556,7 @@ collect_mingw_deps() {
 
 if [ "$QSV_ON" = "1" ]; then
   VPL_PREFIX="$(pkg-config --variable=prefix vpl 2>/dev/null || pkg-config --variable=prefix libvpl 2>/dev/null || true)"
-  [ -n "$VPL_PREFIX" ] || VPL_PREFIX=/mingw64
+  [ -n "$VPL_PREFIX" ] || VPL_PREFIX="$MSYS_PREFIX"
 
   IMPORTS=""
   if command -v objdump >/dev/null 2>&1; then
@@ -567,11 +573,11 @@ if [ "$QSV_ON" = "1" ]; then
     collect_mingw_deps "$EXE"
   else
     echo "  ⚠️ 读不到导入表（objdump 不可用）：不猜「不需要」，按**需要**处理"
-    FOUND="$(find "$VPL_PREFIX/bin" /mingw64/bin -maxdepth 1 -iname 'libvpl*.dll' 2>/dev/null | head -1 || true)"
+    FOUND="$(find "$VPL_PREFIX/bin" "$MSYS_PREFIX/bin" -maxdepth 1 -iname 'libvpl*.dll' 2>/dev/null | head -1 || true)"
     if [ -z "$FOUND" ]; then
-      echo "✗ 读不到导入表，也在 \$VPL_PREFIX/bin 与 /mingw64/bin 里找不到任何 libvpl*.dll。" >&2
+      echo "✗ 读不到导入表，也在 ${VPL_PREFIX}/bin 与 ${MSYS_PREFIX}/bin 里找不到任何 libvpl*.dll。" >&2
       echo "  没有 objdump 就无法判断产物是不是静态链接：不敢当「不需要」处理（后果是用户端起不来）。" >&2
-      echo "  装上 binutils（MSYS2 的 mingw-w64-x86_64-toolchain 里就有 objdump）后重跑。" >&2
+      echo "  装上 binutils（MSYS2 的 mingw-w64-ucrt-x86_64-toolchain 里就有 objdump）后重跑。" >&2
       exit 1
     fi
     copy_runtime "$(basename "$FOUND")"
@@ -586,11 +592,11 @@ if [ "$QSV_ON" = "1" ]; then
 
   # oneVPL 的许可证原文：MIT 类许可要求随分发附上版权与许可声明。
   # MSYS2 把它放在 share/licenses 下，**目录名带包名前缀**，所以用找的而不是写死路径。
-  VPL_LIC="$(find /mingw64/share/licenses -maxdepth 3 -iname 'LICENSE*' -ipath '*vpl*' 2>/dev/null | head -1 || true)"
+  VPL_LIC="$(find "$MSYS_PREFIX/share/licenses" -maxdepth 3 -iname 'LICENSE*' -ipath '*vpl*' 2>/dev/null | head -1 || true)"
   if [ -z "$VPL_LIC" ]; then
     echo "✗ 找不到 oneVPL 的许可证原文：随包分发必须有它（MIT 类许可要求保留声明）。" >&2
-    echo "  找过：/mingw64/share/licenses/**/*vpl*/LICENSE*" >&2
-    echo "  用这条看看包里到底带了什么：pacman -Ql mingw-w64-x86_64-onevpl | grep -i license" >&2
+    echo "  找过：${MSYS_PREFIX}/share/licenses/**/*vpl*/LICENSE*" >&2
+    echo "  用这条看看包里到底带了什么：pacman -Ql mingw-w64-ucrt-x86_64-onevpl | grep -i license" >&2
     exit 1
   fi
   cp -f "$VPL_LIC" "$ROOT/licenses/oneVPL-LICENSE.txt"
