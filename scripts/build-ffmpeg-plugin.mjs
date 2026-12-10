@@ -311,7 +311,7 @@ writeFileSync(
       apiVersion: 1,
       description: `FFmpeg ${version}（${license} 构建）—— 为音视频插件提供转码 / 截帧 / 探测能力`,
       author: args.author,
-      official: false,
+      official: args.id.startsWith('official.'),
       kind: 'capability-provider',
       provides: [{ capability: 'ffmpeg', version, license, encoders: encoders.filter((e) => /^(h264|hevc|aac|libx264|libx265)/.test(e)) }],
       permissions: [],
