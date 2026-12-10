@@ -13,6 +13,7 @@
 #   bash scripts/build-lgpl-ffmpeg.sh                 # 默认版本见下
 #   bash scripts/build-lgpl-ffmpeg.sh 8.1.3           # 指定版本
 #   FULL=1 bash scripts/build-lgpl-ffmpeg.sh 7.1.5    # 额外链接 lame/opus/ass/freetype
+#   ENABLE_DAV1D=1 bash scripts/build-lgpl-ffmpeg.sh  # 默认开启：从官方源码静态编入 libdav1d（BSD-2-Clause，AV1 软解）
 #   ENABLE_QSV=1 bash scripts/build-lgpl-ffmpeg.sh    # 启用 Intel QSV（**硬要求**，见下）
 #   FFMPEG_SRC_SHA256=<已知哈希> bash scripts/build-lgpl-ffmpeg.sh   # 锁定源码校验和（推荐）
 #   FFMPEG_SRC_URL=<镜像或 GitHub 归档地址> bash scripts/build-lgpl-ffmpeg.sh   # 官方源太慢/不稳时换源
@@ -26,10 +27,10 @@
 #   另外会把产物真正依赖的 oneVPL 运行库和它的许可证原文一并收集好（见"产物"）。
 #
 # 依赖：
-#   macOS  : xcode 命令行工具 + brew install nasm pkg-config        （最小构建仅此两项）
-#   Ubuntu : sudo apt-get install -y nasm pkg-config
-#   Windows: MSYS2 MINGW64 —— pacman -S --needed make nasm pkgconf diffutils
-#   （FULL=1 再加 lame/opus/libass/freetype 的开发包；ENABLE_QSV=1 再加 onevpl）
+#   macOS  : xcode 命令行工具 + brew install nasm pkg-config meson ninja
+#   Ubuntu : sudo apt-get install -y nasm pkg-config meson ninja-build
+#   Windows: MSYS2 MINGW64 —— pacman -S --needed make nasm pkgconf diffutils mingw-w64-x86_64-meson mingw-w64-x86_64-ninja
+#   （FULL=1 再加 lame/opus/libass/freetype 的开发包；ENABLE_QSV=1 再加 onevpl；ENABLE_DAV1D=0 可跳过 meson/ninja）
 #
 # 产物：
 #   .build/out/bin/ffmpeg[.exe]      ← 交给 scripts/build-ffmpeg-plugin.mjs 打包
@@ -37,10 +38,13 @@
 #   .build/RUNTIME-FILES.txt         ← 上面那些运行库的**文件名**（一行一个，给打包步骤用）
 #   .build/SOURCE-SHA256.txt         ← 源码包校验和（合规记录）
 #   licenses/COPYING.LGPLv2.1        ← 从源码树复制（随组件包分发，LGPL 义务之一）
+#   licenses/dav1d-COPYING.txt       ← ENABLE_DAV1D=1 时：dav1d 源码树里的 BSD-2-Clause 许可证原文
 #   licenses/oneVPL-LICENSE.txt      ← QSV 时：从 MSYS2 包里取出的 oneVPL 许可证原文
 set -euo pipefail
 
 FFMPEG_VERSION="${1:-7.1.5}"
+ENABLE_DAV1D="${ENABLE_DAV1D:-1}"
+DAV1D_VERSION="${DAV1D_VERSION:-1.5.1}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKDIR="${WORKDIR:-$ROOT/.build}"
 mkdir -p "$WORKDIR" "$ROOT/licenses"
@@ -88,8 +92,29 @@ qsv_preflight() {
   return 1
 }
 
+DAV1D_ON=0
+dav1d_preflight() {
+  [ "$ENABLE_DAV1D" = "1" ] || return 0
+  local missing=()
+  command -v meson >/dev/null 2>&1 || missing+=(meson)
+  command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+  command -v pkg-config >/dev/null 2>&1 || missing+=(pkg-config)
+  if [ ${#missing[@]} -gt 0 ]; then
+    echo "✗ ENABLE_DAV1D=1，但缺少静态编译 libdav1d 所需的构建工具：${missing[*]}" >&2
+    echo "  macOS  ：brew install meson ninja pkg-config" >&2
+    echo "  Ubuntu ：sudo apt-get install -y meson ninja-build pkg-config" >&2
+    echo "  MSYS2  ：pacman -S --needed --noconfirm mingw-w64-x86_64-meson mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf" >&2
+    echo "  （如临时跳过 AV1 软解，可传 ENABLE_DAV1D=0）" >&2
+    return 1
+  fi
+  DAV1D_ON=1
+  echo "  ℹ️ ENABLE_DAV1D=1：将从官方源码静态编译 libdav1d ${DAV1D_VERSION}（BSD-2-Clause，零外置运行库）→ --enable-libdav1d"
+  return 0
+}
+
 echo "[0/4] 预检"
 qsv_preflight || exit 1
+dav1d_preflight || exit 1
 if [ "${PREFLIGHT_ONLY:-0}" = "1" ]; then
   echo "✓ 预检通过（PREFLIGHT_ONLY=1：到此为止，不下载、不编译）"
   exit 0
@@ -206,6 +231,96 @@ else
   touch "$MARKER"
 fi
 
+# ---------- 2b) 静态编译 libdav1d（BSD-2-Clause，LGPL 兼容，零外部动态库依赖） ----------
+DAV1D_PREFIX="$WORKDIR/dav1d-out"
+build_dav1d_static() {
+  local dav_marker="$WORKDIR/.dav1d-built-${DAV1D_VERSION}"
+  if [ -f "$dav_marker" ] && [ -f "$DAV1D_PREFIX/lib/libdav1d.a" ] && [ -f "$DAV1D_PREFIX/lib/pkgconfig/dav1d.pc" ] && [ -f "$ROOT/licenses/dav1d-COPYING.txt" ]; then
+    echo "[2b/4] 复用已静态编译的 libdav1d ${DAV1D_VERSION}"
+    export PKG_CONFIG_PATH="$DAV1D_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    return 0
+  fi
+
+  local dav_tar="dav1d-${DAV1D_VERSION}.tar.xz"
+  local dav_url="${DAV1D_SRC_URL:-https://downloads.videolan.org/pub/videolan/dav1d/${DAV1D_VERSION}/${dav_tar}}"
+  local dav_fallback="https://code.videolan.org/videolan/dav1d/-/archive/${DAV1D_VERSION}/dav1d-${DAV1D_VERSION}.tar.bz2"
+
+  if [ -f "$dav_tar" ] && ! verify_tarball "$dav_tar"; then
+    rm -f "$dav_tar"
+  fi
+  if [ ! -f "$dav_tar" ]; then
+    echo "[2b/4] 下载 dav1d 官方源码：${dav_url}"
+    if ! curl "${CURL_ARGS[@]}" -o "${dav_tar}.part" "$dav_url"; then
+      rm -f "${dav_tar}.part"
+      if [ -z "${DAV1D_SRC_URL:-}" ]; then
+        echo "  ⚠️ 主源下载失败，尝试备用源：${dav_fallback}"
+        dav_tar="dav1d-${DAV1D_VERSION}.tar.bz2"
+        if ! curl "${CURL_ARGS[@]}" -o "${dav_tar}.part" "$dav_fallback"; then
+          rm -f "${dav_tar}.part"
+          echo "✗ dav1d 源码下载失败（可设置 DAV1D_SRC_URL 指定镜像）" >&2
+          exit 1
+        fi
+      else
+        echo "✗ dav1d 源码下载失败：${dav_url}" >&2
+        exit 1
+      fi
+    fi
+    mv -f "${dav_tar}.part" "$dav_tar"
+  fi
+  verify_tarball "$dav_tar" || { echo "✗ dav1d 源码包校验失败：${dav_tar}" >&2; exit 1; }
+
+  local dav_sha
+  dav_sha="$(sha256_of "$dav_tar")"
+  echo "${dav_sha}  ${dav_tar}  (dav1d ${DAV1D_VERSION})" > "$WORKDIR/DAV1D-SOURCE-SHA256.txt"
+
+  local dav_src="$WORKDIR/dav1d-${DAV1D_VERSION}"
+  local dav_build="$WORKDIR/dav1d-build-${DAV1D_VERSION}"
+  local dav_tmp="$WORKDIR/.dav1d-unpack-$$"
+  rm -rf "$dav_src" "$dav_build" "$dav_tmp" "$DAV1D_PREFIX" "$dav_marker"
+  mkdir -p "$dav_tmp"
+  tar xf "$dav_tar" -C "$dav_tmp"
+  local extracted
+  extracted="$(find "$dav_tmp" -mindepth 1 -maxdepth 1 -type d | head -1)"
+  if [ -z "$extracted" ] || [ ! -f "$extracted/meson.build" ]; then
+    rm -rf "$dav_tmp"
+    echo "✗ dav1d 源码解压异常：缺少 meson.build" >&2
+    exit 1
+  fi
+  mv "$extracted" "$dav_src"
+  rmdir "$dav_tmp" 2>/dev/null || true
+
+  if [ ! -f "$dav_src/COPYING" ]; then
+    echo "✗ dav1d 源码树里缺少 COPYING 许可证文件" >&2
+    exit 1
+  fi
+  cp -f "$dav_src/COPYING" "$ROOT/licenses/dav1d-COPYING.txt"
+
+  echo "[2b/4] 静态编译 libdav1d ${DAV1D_VERSION}（--default-library=static）"
+  meson setup "$dav_build" "$dav_src" \
+    --prefix="$DAV1D_PREFIX" \
+    --libdir=lib \
+    --buildtype=release \
+    --default-library=static \
+    -Denable_tools=false \
+    -Denable_tests=false \
+    -Denable_examples=false \
+    -Denable_docs=false
+  ninja -C "$dav_build"
+  ninja -C "$dav_build" install
+
+  if [ ! -f "$DAV1D_PREFIX/lib/libdav1d.a" ] || [ ! -f "$DAV1D_PREFIX/lib/pkgconfig/dav1d.pc" ]; then
+    echo "✗ libdav1d 静态库产物不完整（期望 ${DAV1D_PREFIX}/lib/libdav1d.a 与 dav1d.pc）" >&2
+    exit 1
+  fi
+  touch "$dav_marker"
+  export PKG_CONFIG_PATH="$DAV1D_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+  echo "  ✓ libdav1d ${DAV1D_VERSION} 静态库就绪（许可证已复制到 licenses/dav1d-COPYING.txt）"
+}
+
+if [ "$DAV1D_ON" = "1" ]; then
+  build_dav1d_static
+fi
+
 cd "ffmpeg-${FFMPEG_VERSION}"
 for f in COPYING.LGPLv2.1 COPYING.LGPLv3 COPYING.GPLv3 LICENSE.md; do
   [ -f "$f" ] && cp "$f" "$ROOT/licenses/$f"
@@ -272,6 +387,14 @@ if [ "${ENABLE_VAAPI:-0}" = "1" ] && [ "$PLATFORM" = "linux" ]; then
   fi
 fi
 
+DAV1D_LIBS=()
+if [ "$DAV1D_ON" = "1" ]; then
+  DAV1D_LIBS=(--enable-libdav1d)
+  if [ "$PLATFORM" != "windows" ]; then
+    EXTRA+=(--pkg-config-flags=--static)
+  fi
+fi
+
 FULL_LIBS=()
 FULL_LABEL=""
 if [ "${FULL:-0}" = "1" ]; then
@@ -282,6 +405,7 @@ fi
 
 echo "[3/4] configure（LGPL${FULL_LABEL}）"
 echo "  平台开关：${EXTRA[*]:-（无）}"
+echo "  软件解码：${DAV1D_LIBS[*]:-（内置）}"
 echo "  硬件编码：${HW[*]:-（无——将只能 -c copy 直通）}"
 if [ ${#HW[@]} -eq 0 ]; then
   echo "  ⚠️ 没有可用的硬件编码器：本构建无法转码（LGPL 构建没有 libx264）。"
@@ -295,7 +419,7 @@ if ! ./configure \
   --disable-gpl --disable-nonfree \
   --disable-doc --disable-debug --disable-ffplay --disable-sdl2 \
   --enable-static --disable-shared \
-  ${EXTRA_CONFIGURE:-} ${EXTRA[@]+"${EXTRA[@]}"} ${HW[@]+"${HW[@]}"} ${FULL_LIBS[@]+"${FULL_LIBS[@]}"}; then
+  ${EXTRA_CONFIGURE:-} ${EXTRA[@]+"${EXTRA[@]}"} ${HW[@]+"${HW[@]}"} ${DAV1D_LIBS[@]+"${DAV1D_LIBS[@]}"} ${FULL_LIBS[@]+"${FULL_LIBS[@]}"}; then
   echo "✗ configure 失败，以下为 ffbuild/config.log 末尾 80 行：" >&2
   tail -n 80 ffbuild/config.log >&2 || true
   exit 1
@@ -319,6 +443,34 @@ if "$EXE" -hide_banner -version | grep -qE -- '--enable-(gpl|nonfree)'; then
 fi
 echo "✓ 已确认 configuration 行不含 --enable-gpl / --enable-nonfree（LGPL 构建）"
 echo "  源码校验和：${SHA} （记录在 SOURCE-SHA256.txt）"
+
+# ---------- 4a) AV1 软解（libdav1d）：必须存在且为静态链接 ----------
+if [ "$DAV1D_ON" = "1" ]; then
+  echo
+  if ! "$EXE" -hide_banner -decoders 2>/dev/null | grep -qE '^[[:space:]]*[A-Z.]{6}[[:space:]]+libdav1d([[:space:]]|$)'; then
+    echo "✗ ENABLE_DAV1D=1，但产物里没有 libdav1d 解码器 —— 禁止作为支持 AV1 的构建发出。" >&2
+    "$EXE" -hide_banner -decoders 2>/dev/null | grep -i av1 | sed 's/^/    /' >&2 || true
+    exit 1
+  fi
+  DAV1D_DYN=""
+  if [ "$PLATFORM" = "macos" ] && command -v otool >/dev/null 2>&1; then
+    DAV1D_DYN="$(otool -L "$EXE" 2>/dev/null | grep -i dav1d || true)"
+  elif [ "$PLATFORM" = "linux" ] && command -v ldd >/dev/null 2>&1; then
+    DAV1D_DYN="$(ldd "$EXE" 2>/dev/null | grep -i dav1d || true)"
+  elif [ "$PLATFORM" = "windows" ] && command -v objdump >/dev/null 2>&1; then
+    DAV1D_DYN="$(objdump -p "$EXE" 2>/dev/null | grep -iE 'DLL Name:.*dav1d' || true)"
+  fi
+  if [ -n "$DAV1D_DYN" ]; then
+    echo "✗ 产物动态链接了 libdav1d（违反单文件静态分发要求）：" >&2
+    printf '%s\n' "$DAV1D_DYN" | sed 's/^/    /' >&2
+    exit 1
+  fi
+  if [ ! -f "$ROOT/licenses/dav1d-COPYING.txt" ]; then
+    echo "✗ 缺少 licenses/dav1d-COPYING.txt（BSD-2-Clause 要求随分发附带许可证声明）" >&2
+    exit 1
+  fi
+  echo "✓ ENABLE_DAV1D=1：产物包含 libdav1d 解码器且已确认静态链接（零动态库依赖）"
+fi
 
 # ---------- 4b) QSV：以**产物里真的有没有**为准，不看 configure 行 ----------
 # configure 里有 `--enable-libvpl` 只说明"加了这个开关"；编出来的 exe 里有没有 h264_qsv

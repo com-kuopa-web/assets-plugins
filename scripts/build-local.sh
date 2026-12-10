@@ -71,6 +71,8 @@ SOURCE_ARGS=(--source-url "$SOURCE_URL")
 [ -n "$SOURCE_SHA" ] && SOURCE_ARGS+=(--source-sha256 "$SOURCE_SHA")
 # FFmpeg 自己的 LICENSE.md 说明"哪些部分 LGPL、哪些是可选 GPL"——随组件分发最能防止误读
 [ -f licenses/LICENSE.md ] && LICENSE_ARGS+=(--license licenses/LICENSE.md)
+# dav1d（AV1 软解）为 BSD-2-Clause，静态链接后同样随包附带许可证原文
+[ -f licenses/dav1d-COPYING.txt ] && LICENSE_ARGS+=(--license licenses/dav1d-COPYING.txt)
 node scripts/build-ffmpeg-plugin.mjs \
   --bin "$BIN" \
   "${LICENSE_ARGS[@]}" \

@@ -129,6 +129,8 @@ jobs:
             curl
             tar
             xz
+            mingw-w64-x86_64-meson
+            mingw-w64-x86_64-ninja
             mingw-w64-x86_64-toolchain
       # ---------- 硬件编码头文件 ----------
       # NVENC / AMF 是**只要头文件 + 运行期 dlopen**，装不上也不该让整个构建失败
@@ -151,10 +153,10 @@ jobs:
 
       - name: 依赖（macOS）
         if: startsWith(matrix.os, 'macos-')
-        run: brew install nasm pkg-config
+        run: brew install nasm pkg-config meson ninja
       - name: 依赖（Linux）
         if: matrix.os == 'ubuntu-22.04'
-        run: sudo apt-get update && sudo apt-get install -y nasm pkg-config
+        run: sudo apt-get update && sudo apt-get install -y nasm pkg-config meson ninja-build
 
       # ---------- 解析版本 ----------
       - name: 解析版本号
@@ -200,6 +202,8 @@ jobs:
             done < .build/RUNTIME-FILES.txt
           fi
           LIC=(--license licenses/COPYING.LGPLv2.1)
+          [ -f licenses/LICENSE.md ] && LIC+=(--license licenses/LICENSE.md)
+          [ -f licenses/dav1d-COPYING.txt ] && LIC+=(--license licenses/dav1d-COPYING.txt)
           [ -f licenses/oneVPL-LICENSE.txt ] && LIC+=(--license licenses/oneVPL-LICENSE.txt)
           node scripts/build-ffmpeg-plugin.mjs \
             --bin ".build/out/bin/ffmpeg" \
@@ -227,6 +231,12 @@ jobs:
           $qsvArgs = @()
           if ("${{ matrix.qsv }}" -eq "true") { $qsvArgs += '--require-qsv' }
           $licArgs = @('--license', 'licenses/COPYING.LGPLv2.1')
+          if (Test-Path licenses/LICENSE.md) {
+            $licArgs += @('--license', 'licenses/LICENSE.md')
+          }
+          if (Test-Path licenses/dav1d-COPYING.txt) {
+            $licArgs += @('--license', 'licenses/dav1d-COPYING.txt')
+          }
           if (Test-Path licenses/oneVPL-LICENSE.txt) {
             $licArgs += @('--license', 'licenses/oneVPL-LICENSE.txt')
           }
