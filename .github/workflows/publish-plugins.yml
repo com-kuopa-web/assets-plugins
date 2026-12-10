@@ -6,7 +6,7 @@
 #   · dry_run：默认 **true**（只打印要传什么、清单怎么变）—— 先看一遍再真发
 #
 # ── 为什么在这个仓库跑 ──────────────────────────────────────────────────────
-# Release 附件与清单都住在 `assetshelper-plugins`（**公开**仓，用户的应用才不需要凭据就能下载）。
+# Release 附件与清单都住在 `assets-plugins`（**公开**仓，用户的应用才不需要凭据就能下载）。
 # 默认的 `GITHUB_TOKEN` 只能写**本仓库**，所以发布动作放这里最省事：
 #   · 建 Release / 上传附件 / 提交清单 → `permissions: contents: write` + 默认 token ✓
 #   · 读两个**私有**源码仓（AssetsHelper + assetshelper-plugins-official）→ 需要 `CI_SSH_KEY`

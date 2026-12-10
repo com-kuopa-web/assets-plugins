@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ⚠️ 本文件是从主仓库 `AssetsHelper/scripts/build-ffmpeg-plugin.mjs` 复制来的（vendor）。
 //    要改就改主副本，然后把**这两个文件**一起复制过来（本脚本 import 了 verify-package-zip.mjs）：
-//      cp AssetsHelper/scripts/build-ffmpeg-plugin.mjs AssetsHelper/scripts/verify-package-zip.mjs assetshelper-plugins/scripts/
+//      cp AssetsHelper/scripts/build-ffmpeg-plugin.mjs AssetsHelper/scripts/verify-package-zip.mjs assets-plugins/scripts/
 /**
  * 构建 `official.ffmpeg` 插件包（F2）
  *

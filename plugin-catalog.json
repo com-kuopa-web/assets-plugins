@@ -12,7 +12,7 @@
       "arch": "arm64",
       "size": 10344715,
       "sha256": "bcbe09483d313ea5677fab30a2bc732babe1095357a0179eb3f1c78e9077ab5b",
-      "downloadUrl": "https://github.com/com-kuopa-web/assetshelper-plugins/releases/download/ffmpeg-7.1.6/official.ffmpeg-7.1.6-darwin-arm64.zip",
+      "downloadUrl": "https://github.com/com-kuopa-web/assets-plugins/releases/download/ffmpeg-7.1.6/official.ffmpeg-7.1.6-darwin-arm64.zip",
       "mirrors": []
     },
     {
@@ -25,7 +25,7 @@
       "arch": "x64",
       "size": 11609672,
       "sha256": "09f70d5abaaa081bd15f8e10cf926602419f0e6718cee87e49f26e63debe2fd4",
-      "downloadUrl": "https://github.com/com-kuopa-web/assetshelper-plugins/releases/download/ffmpeg-7.1.6/official.ffmpeg-7.1.6-darwin-x64.zip",
+      "downloadUrl": "https://github.com/com-kuopa-web/assets-plugins/releases/download/ffmpeg-7.1.6/official.ffmpeg-7.1.6-darwin-x64.zip",
       "mirrors": []
     },
     {
@@ -38,7 +38,7 @@
       "arch": "x64",
       "size": 10906856,
       "sha256": "b3e08802adac92bbeeffc35eeca5fe5dce8cdf07dcd5e836901278aa00404db6",
-      "downloadUrl": "https://github.com/com-kuopa-web/assetshelper-plugins/releases/download/ffmpeg-7.1.6/official.ffmpeg-7.1.6-linux-x64.zip",
+      "downloadUrl": "https://github.com/com-kuopa-web/assets-plugins/releases/download/ffmpeg-7.1.6/official.ffmpeg-7.1.6-linux-x64.zip",
       "mirrors": []
     },
     {
@@ -51,7 +51,7 @@
       "arch": "x64",
       "size": 13590226,
       "sha256": "cdbc55d928167d9d5d17c951fb976b1f3088d1c5219255f97b5c82ece51b8666",
-      "downloadUrl": "https://github.com/com-kuopa-web/assetshelper-plugins/releases/download/ffmpeg-7.1.6/official.ffmpeg-7.1.6-win32-x64.zip",
+      "downloadUrl": "https://github.com/com-kuopa-web/assets-plugins/releases/download/ffmpeg-7.1.6/official.ffmpeg-7.1.6-win32-x64.zip",
       "mirrors": []
     }
   ]
